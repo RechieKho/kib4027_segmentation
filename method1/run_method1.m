@@ -1,56 +1,105 @@
-%% KIB4027 Assignment - Task 2: Segmentation technique 1
-% Role B (Segmentation Method 1).
-%
-% TEMPLATE: this script is the driver. It already loops over the fixed test
-% cases, saves masks in the shared format and records the run time, so you
-% only need to change segmentBladderMethod1.m (and the parameters below).
-%
-% The segmentation inside segmentBladderMethod1.m is a PLACEHOLDER (a dummy
-% sphere) so the pipeline runs end to end. Replace it with your technique.
-%
-% Outputs (all under matlab/results/):
-%   masks/method1/<caseId>_pred.nii      one predicted mask per test case
-%   tables/method1_runtime.csv           seconds per case (useful for the comparison)
-%
-% Run from anywhere in MATLAB: run('run_method1.m')
+%% KIB4027 Assignment - Task 2: Segmentation Method 1
+% Role B - Semi-automatic Chan-Vese Active Contour
 
 clear; close all; clc;
 
-%% Method settings: put every tunable parameter here so it is easy to report
-methodName = 'method1';         % folder name under results/masks/, do not change
-params = struct();
-params.smoothSigma = 1;         % Gaussian smoothing (voxels), placeholder
-% params.yourParameter = ...;
+disp('METHOD 1 SCRIPT STARTED');
 
-%% Paths
+%% 1. Method settings
+
+methodName = 'method1';
+
+params = struct();
+
+% Active Contour settings
+params.smoothSigma = 1;
+params.iterations = 200;
+
+% Propagation stopping rule
+params.minAreaRatio = 0.3;
+params.maxAreaRatio = 2.0;
+
+% Manual initialisation
+% 'auto' reuses saved initialisation when available
+params.initializationMode = 'auto';
+params.roiPadding = 0;
+
+%% 2. Project paths
+
 here = fileparts(mfilename('fullpath'));
+
 addpath(fullfile(here, '..'));
-cfg = projectConfig();
 addpath(here);
 
-%% Run on every test case (the same cases as method 2, for a fair comparison)
-ids = readTestCases(cfg);
+cfg = projectConfig();
+
+%% 3. Select MRI cases
+
+ids = string(readTestCases(cfg));
+ids = ids(:);
+
 n = numel(ids);
-runtime = zeros(n, 1);
-sanityDice = nan(n, 1);
 
-for i = 1:n
-    c = loadCase(cfg, ids(i));
+%% 4. Prepare output folder
 
-    tic;
-    bw = segmentBladderMethod1(c, params);   % <-- your technique
-    runtime(i) = toc;
+maskFolder = fullfile(cfg.maskDir, methodName);
 
-    savePredictedMask(cfg, c, methodName, bw);
-
-    % Quick check while developing only. The real evaluation is Role D's job.
-    sanityDice(i) = 2 * nnz(bw & c.bladder) / (nnz(bw) + nnz(c.bladder));
-    fprintf('%2d/%d  %s  %.1f s  Dice %.3f\n', i, n, c.id, runtime(i), sanityDice(i));
+if ~isfolder(maskFolder)
+    mkdir(maskFolder);
 end
 
-%% Save run time
-if ~isfolder(cfg.tableDir), mkdir(cfg.tableDir); end
-T = table(ids(:), runtime, 'VariableNames', {'caseId', 'runtime_s'});
-writetable(T, fullfile(cfg.tableDir, [methodName '_runtime.csv']));
-fprintf('\nDone: %d masks in %s\nMedian Dice (sanity check) %.3f\n', ...
-    n, fullfile(cfg.maskDir, methodName), median(sanityDice, 'omitnan'));
+%% 5. Run segmentation
+
+for i = 1:n
+
+    caseId = ids(i);
+
+    fprintf('\nCase %d/%d: %s\n', i, n, caseId);
+
+    % Skip cases that already have a prediction
+    outputFile = fullfile(maskFolder, ...
+        [char(caseId) '_pred.nii']);
+
+    if isfile(outputFile)
+
+        fprintf('Skipping %s: mask already exists.\n', ...
+            caseId);
+
+        continue;
+    end
+
+    % Load MRI
+    c = loadCase(cfg, caseId);
+
+    % Run semi-automatic Chan-Vese segmentation
+    tic;
+    bw = segmentBladderMethod1(c, params);
+    elapsedTime = toc;
+
+    % Save predicted mask
+    savePredictedMask(cfg, c, methodName, bw);
+
+    fprintf('Completed %s in %.1f seconds.\n', ...
+        caseId, elapsedTime);
+
+end
+
+%% 6. Summary
+
+completed = 0;
+
+for i = 1:n
+
+    outputFile = fullfile(maskFolder, ...
+        [char(ids(i)) '_pred.nii']);
+
+    if isfile(outputFile)
+        completed = completed + 1;
+    end
+
+end
+
+fprintf('\nMETHOD 1 FINISHED\n');
+fprintf('Completed masks: %d/%d\n', completed, n);
+fprintf('Mask folder: %s\n', maskFolder);
+fprintf('Runtime benchmark: method1_algorithm_benchmark.csv\n');
