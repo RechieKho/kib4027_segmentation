@@ -6,3 +6,9 @@ results/figures/task1/cases/
 *.asv
 *.mex*
 slprj/
+
+results/masks/
+method2/mrseg_cache/
+method2/ts_cache/
+method2/ts_test_full/
+tmp_mrseg/

@@ -19,8 +19,12 @@ clear; close all; clc;
 %% Method settings: put every tunable parameter here so it is easy to report
 methodName = 'method2';         % folder name under results/masks/, do not change
 params = struct();
-params.smoothSigma = 1;         % Gaussian smoothing (voxels), placeholder
-% params.yourParameter = ...;
+params.exe          = fullfile(getenv('USERPROFILE'), 'mrseg_env', 'Scripts', 'mrsegmentator.exe');  % MRSegmentator (Python virtual environment)
+params.cpuOnly      = true;            % false if a CUDA GPU is available
+params.bladderLabel = 24;              % 'urinary_bladder' in MRSegmentator's label list
+params.cacheDir     = fullfile(fileparts(mfilename('fullpath')), 'mrseg_cache');
+params.keepLargest  = true;            % post-processing: largest 3-D component
+params.fillHoles    = true;            % post-processing: slice-wise hole filling
 
 %% Paths
 here = fileparts(mfilename('fullpath'));
