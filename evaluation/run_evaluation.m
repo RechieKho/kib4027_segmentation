@@ -1,13 +1,9 @@
 %% KIB4027 Assignment - Tasks 3 and 4: Evaluation and error analysis
 % Role D (Evaluation & Analysis).
 %
-% TEMPLATE: compares the predicted masks of every method with the reference
-% bladder on exactly the test cases in test_cases.csv. It already produces
-% the tables and figures below; adapt the settings, add metrics in
-% computeMetrics.m, and add your own plots in section 5.
-%
-% Until methods 1 and 2 are implemented their masks are the same dummy
-% sphere, so both methods score the same and the paired test gives NaN.
+% Compares the predicted masks of Method 1 (semi-automatic Chan-Vese active
+% contour) and Method 2 (MRSegmentator, pretrained nnU-Net) with the
+% reference bladder (label 1) on exactly the 49 test cases in test_cases.csv.
 %
 % Outputs (all under matlab/results/):
 %   tables/metrics.csv                one row per case per method (all metrics)
@@ -15,7 +11,13 @@
 %   tables/metrics_paired.csv         paired comparison (method 2 vs method 1) per metric
 %   figures/evaluation/fig_metrics.png              Dice, IoU, HD95 per method (paired)
 %   figures/evaluation/fig_dice_vs_characteristics.png   Dice vs bladder volume, contrast, truncated dome
-%   figures/evaluation/errors/<caseId>_errors.png   error maps (TP / FP / FN) for selected cases
+%   figures/evaluation/errors/<caseId>_errors.png   error maps (TP / FP / FN): best, median,
+%                                     worst case per method + largest disagreement
+%   figures/evaluation/fig_bland_altman.png         volume agreement per method
+%   figures/evaluation/fig_sensitivity_precision.png   under- vs over-segmentation per case
+%   figures/evaluation/fig_dice_by_site.png         Dice per acquisition site (001 / 002)
+%   tables/metrics_bland_altman.csv   volume bias and limits of agreement
+%   tables/metrics_report_table.csv   mean ± SD, median [IQR], p-value: ready for the report
 %
 % Run from anywhere in MATLAB: run('run_evaluation.m')
 
@@ -23,11 +25,11 @@ clear; close all; clc;
 
 %% Settings
 methods      = ["method1", "method2"];      % folders under results/masks/
-methodLabels = ["Method 1", "Method 2"];    % rename to the technique names for the report
+methodLabels = ["Chan-Vese (semi-auto)", "MRSegmentator (nnU-Net)"];   % technique names for the report
 methodColors = [0.000 0.514 0.000;          % #008300 green
                 0.910 0.482 0.643];         % #e87ba4 magenta
 methodMarkers = ["o", "^"];                 % second cue, so colour is never the only one
-showFigures  = false;                       % true also opens the figures on screen
+showFigures  = true;                        % true: figures open in MATLAB windows (and are saved as PNG)
 
 % Metrics where a smaller value is better (used for "which method wins")
 lowerIsBetter = ["hd95_mm", "assd_mm"];
@@ -181,18 +183,108 @@ ylabel(ax, 'Dice'); ylim(ax, [0 1]);
 title(tl, 'Dice against case characteristics (from Task 1)');
 exportgraphics(f, fullfile(figDir, 'fig_dice_vs_characteristics.png'), 'Resolution', 200);
 
-% 5c. Error maps: the worst case of each method (add any case ids you want)
+% 5c. Error maps: best, median and worst case of each method, plus the case
+% where the two methods disagree most
 errorCases = strings(0);
 for k = 1:nMethods
     r = find(T.method == methods(k));
-    [~, w] = min(T.dice(r));
-    errorCases(end + 1) = T.caseId(r(w)); %#ok<SAGROW>
+    [~, o] = sort(T.dice(r));
+    pick = o([1, round((numel(o) + 1) / 2), numel(o)]);     % worst, median, best
+    errorCases = [errorCases, T.caseId(r(pick))']; %#ok<AGROW>
 end
+D1 = T.dice(T.method == methods(1)); D2 = T.dice(T.method == methods(2));
+[~, g] = max(abs(D2 - D1));
+errorCases(end + 1) = ids(g);
 for id = unique(errorCases)
     f = errorFigure(cfg, id, methods, methodLabels, T, figVisible);
     exportgraphics(f, fullfile(errDir, id + "_errors.png"), 'Resolution', 200);
-    close(f);
+    if ~showFigures, close(f); end                 % keep error maps open when showing figures
 end
+
+% 5d. Volume agreement (Bland-Altman): predicted vs reference volume
+f = figure('Visible', figVisible, 'Color', 'w', 'Position', [100 100 1000 400]);
+tl = tiledlayout(f, 1, nMethods, 'TileSpacing', 'compact', 'Padding', 'compact');
+BA = table();
+for k = 1:nMethods
+    r = T.method == methods(k);
+    a = T.volPred_mL(r); b = T.volRef_mL(r);
+    mu = (a + b) / 2; dv = a - b;
+    bias = mean(dv); loa = 1.96 * std(dv);
+    BA = [BA; table(methods(k), bias, bias - loa, bias + loa, ...
+        'VariableNames', {'method', 'bias_mL', 'loaLow_mL', 'loaHigh_mL'})]; %#ok<AGROW>
+    ax = nexttile(tl); hold(ax, 'on');
+    scatter(ax, mu, dv, 28, methodColors(k, :), 'filled', 'Marker', methodMarkers(k), 'MarkerFaceAlpha', 0.7);
+    yline(ax, bias, '-', sprintf('bias %.1f mL', bias), 'Color', [0.3 0.3 0.3], 'LabelHorizontalAlignment', 'left');
+    yline(ax, bias + [-loa loa], '--', ["-1.96 SD", "+1.96 SD"], 'Color', [0.5 0.5 0.5], ...
+        'LabelHorizontalAlignment', 'left');
+    yline(ax, 0, ':', 'Color', [0.6 0.6 0.6]);
+    hold(ax, 'off'); styleAxes(ax);
+    xlabel(ax, 'Mean of predicted and reference volume (mL)');
+    ylabel(ax, 'Predicted - reference volume (mL)');
+    title(ax, methodLabels(k), 'FontWeight', 'normal');
+end
+linkaxes(tl.Children, 'y');
+title(tl, 'Bladder volume agreement (Bland-Altman)');
+exportgraphics(f, fullfile(figDir, 'fig_bland_altman.png'), 'Resolution', 200);
+writetable(BA, fullfile(cfg.tableDir, 'metrics_bland_altman.csv'));
+
+% 5e. Error type: sensitivity (low = missed bladder) vs precision (low = leakage)
+f = figure('Visible', figVisible, 'Color', 'w', 'Position', [100 100 520 480]);
+ax = axes(f); hold(ax, 'on');
+for k = 1:nMethods
+    r = T.method == methods(k);
+    scatter(ax, T.precision(r), T.sensitivity(r), 32, methodColors(k, :), 'filled', ...
+        'Marker', methodMarkers(k), 'MarkerFaceAlpha', 0.7, 'DisplayName', methodLabels(k));
+end
+plot(ax, [0 1], [0 1], ':', 'Color', [0.6 0.6 0.6], 'HandleVisibility', 'off');
+text(ax, 0.05, 0.95, 'Over-segmentation (leakage)', 'Color', [0.4 0.4 0.4], 'FontSize', 9);
+text(ax, 0.55, 0.05, 'Under-segmentation (missed)', 'Color', [0.4 0.4 0.4], 'FontSize', 9);
+hold(ax, 'off'); styleAxes(ax); axis(ax, [0 1 0 1]); axis(ax, 'square');
+xlabel(ax, 'Precision'); ylabel(ax, 'Sensitivity');
+legend(ax, 'Location', 'southwest', 'Box', 'off');
+title(ax, 'Type of segmentation error per case', 'FontWeight', 'normal');
+exportgraphics(f, fullfile(figDir, 'fig_sensitivity_precision.png'), 'Resolution', 200);
+
+% 5f. Performance by acquisition site (case id prefix 001 / 002)
+f = figure('Visible', figVisible, 'Color', 'w', 'Position', [100 100 560 420]);
+ax = axes(f); hold(ax, 'on');
+siteGroup = categorical("Site " + extractBefore(TC.caseId, 4));
+colororder(ax, methodColors);
+boxchart(ax, siteGroup, TC.dice, 'GroupByColor', methodGroup, 'BoxFaceAlpha', 0.3);
+hold(ax, 'off'); styleAxes(ax);
+ylabel(ax, 'Dice'); ylim(ax, [0 1]);
+legend(ax, 'Location', 'southoutside', 'Orientation', 'horizontal', 'Box', 'off');
+title(ax, 'Dice by acquisition site', 'FontWeight', 'normal');
+exportgraphics(f, fullfile(figDir, 'fig_dice_by_site.png'), 'Resolution', 200);
+
+%% 6. Report-ready summary table (mean +/- SD and median [IQR])
+reportMetrics = ["dice", "iou", "sensitivity", "precision", "volDiff_pct", "hd95_mm", "assd_mm"];
+nR = numel(reportMetrics) + 1;
+R = table('Size', [nR, 1], 'VariableTypes', "string", 'VariableNames', "metric");
+for k = 1:nMethods
+    R.(methods(k) + "_meanSD")    = strings(nR, 1);
+    R.(methods(k) + "_medianIQR") = strings(nR, 1);
+end
+R.pWilcoxon = nan(nR, 1);
+R.nMethod2Better = nan(nR, 1);
+for i = 1:numel(reportMetrics)
+    mName = reportMetrics(i);
+    R.metric(i) = mName;
+    for k = 1:nMethods
+        s = S(S.metric == mName & S.method == methods(k), :);
+        R.(methods(k) + "_meanSD")(i)    = sprintf('%.3f ± %.3f', s.mean, s.sd);
+        R.(methods(k) + "_medianIQR")(i) = sprintf('%.3f [%.3f–%.3f]', s.median, s.q1, s.q3);
+    end
+    R.pWilcoxon(i) = P.pWilcoxon(P.metric == mName);
+    R.nMethod2Better(i) = P.nMethod2Better(P.metric == mName);
+end
+R.metric(nR) = "cases with Dice < 0.7";
+for k = 1:nMethods
+    d = T.dice(T.method == methods(k));
+    R.(methods(k) + "_meanSD")(nR) = sprintf('%d / %d', nnz(d < 0.7), numel(d));
+end
+writetable(R, fullfile(cfg.tableDir, 'metrics_report_table.csv'), 'Encoding', 'UTF-8');
+disp(R);
 
 fprintf('\nTables saved to %s\nFigures saved to %s\n', cfg.tableDir, figDir);
 
